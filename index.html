@@ -8,11 +8,13 @@
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 
-<!-- Jitsi Meet — replaces the old custom WebRTC video layer.
+<!-- Jitsi Meet (JaaS) — replaces the old custom WebRTC video layer.
+     Loaded from your own JaaS App ID path so the API version matches
+     the 8x8.vc servers the call actually runs on.
      The old WebRTC code (RTCPeerConnection, ICE signaling,
      createRoom/joinRoom) is kept in script.js, dormant, until this
      is confirmed working live — see the migration notes there. -->
-<script src="https://meet.jit.si/external_api.js"></script>
+<script src="https://8x8.vc/vpaas-magic-cookie-10d84a29a4de47cfb0f66b007bdeeaa6/external_api.js"></script>
 </head>
 <body>
 
@@ -375,10 +377,18 @@
         <p class="empty-state" id="scheduledEmpty">No classes scheduled yet.</p>
       </div>
 
-      <div class="classroom">
+      <!-- ============================================================
+           CLASSROOM BOARD — percentage layout relative to this box
+           (numbers live in the CLASSROOM BOARD LAYOUT section of
+           style.css). Jitsi, the lesson board, and chat are all
+           absolutely positioned inside it; boardMode (book / screen /
+           youtube / whiteboard / none) in script.js decides which
+           pane shows and where the call sits.
+           ============================================================ -->
+      <div class="classroom-board" id="classroomBoard" data-mode="book">
 
-        <div class="classroom-stage">
-          <div class="stage-toolbar">
+        <div class="cb-header">
+          <div class="cb-header-left">
             <div class="room-code">
   Room <span id="roomCode">—</span>
   <span class="room-status" id="roomStatus"></span>
@@ -405,6 +415,22 @@
             <button class="start-btn" data-requires="teacher,admin">Start class</button>
           </div>
 
+          <div class="board-mode-switch" id="boardModeSwitch" role="group" aria-label="Board mode">
+            <button type="button" class="bm-btn is-active" data-mode="book" title="Book / Presentation — lesson materials, slides, or PowerPoint" disabled>📖 <span>Book</span></button>
+            <button type="button" class="bm-btn" data-mode="screen" title="Screen Sharing — share the teacher's screen" disabled>🖥️ <span>Screen</span></button>
+            <button type="button" class="bm-btn" data-mode="youtube" title="YouTube Sharing — share YouTube videos" disabled>▶️ <span>YouTube</span></button>
+            <button type="button" class="bm-btn" data-mode="whiteboard" title="Whiteboard — open the interactive whiteboard" disabled>✏️ <span>Whiteboard</span></button>
+            <button type="button" class="bm-btn" data-mode="none" title="No Board — hide the board and show only the cameras" disabled>🎥 <span>No board</span></button>
+          </div>
+        </div>
+
+        <!-- Jitsi Meet embeds here. Camera column by default; grows into
+             the main board area (or the whole board area) depending on
+             the current board mode. -->
+        <div id="jitsi-container"></div>
+
+        <!-- Main board area: lesson material (Book mode) or whiteboard -->
+        <div class="cb-main">
           <div class="slide-frame">
             <div class="slide-badge" id="slideBadge">No lesson loaded</div>
             <div class="slide-art" id="slideArt">
@@ -455,23 +481,29 @@
           </div>
         </div>
 
-        <div class="video-classroom">
-<div class="video-classroom-card">
+        <!-- Class chat (right column) -->
+        <div class="chat cb-chat">
+          <h3>Class chat</h3>
+          <div class="chat-log" id="chatLog"></div>
+          <div class="chat-input">
+            <input type="text" id="chatInput" placeholder="Message…">
+            <button id="chatSend" aria-label="Send message">➤</button>
+          </div>
+        </div>
 
-  <div class="video-card-heading">
-    <span class="video-card-icon">✦</span>
-    <strong>Classroom Live</strong>
-    <span class="live-status">Live</span>
-  </div>
+        <p class="cb-mode-hint" id="boardModeHint"></p>
+      </div>
 
-  <div class="main-video-area">
-    <!-- Jitsi Meet embeds here — this is now the live video surface. -->
-    <div id="jitsi-container"></div>
+          <div class="roster">
+            <h3>In this room</h3>
+            <ul id="rosterList"></ul>
+            <p class="empty-state" id="rosterEmpty">No one has joined yet.</p>
+          </div>
 
-    <!-- Legacy custom-WebRTC video elements — kept (not deleted) for
-         safety until Jitsi is confirmed working, but hidden by
-         default via .legacy-webrtc in style.css. -->
-    <div class="legacy-webrtc">
+      <!-- Legacy custom-WebRTC elements — kept (not deleted) because
+           the dormant WebRTC code in script.js still references these
+           IDs, but hidden via .legacy-webrtc. -->
+      <div class="legacy-webrtc">
       <video
         id="remoteVideo"
         autoplay
@@ -494,37 +526,12 @@
         ></video>
         <span id="videoLabel">You</span>
       </div>
-    </div>
-  </div>
-
-  <div class="video-tools legacy-webrtc">
+        <div class="video-tools">
     <button class="pill-toggle is-on" id="micToggle">Mic</button>
     <button class="pill-toggle" id="cameraToggle">Camera</button>
     <button class="pill-toggle" id="filterToggle">Smooth skin</button>
-  </div>
-
-</div>
-
-        <div class="mic-visualizer legacy-webrtc">
-  <canvas id="micWaveform"></canvas>
-</div>
-        
-          <div class="roster">
-            <h3>In this room</h3>
-            <ul id="rosterList"></ul>
-            <p class="empty-state" id="rosterEmpty">No one has joined yet.</p>
-          </div>
-
-          <div class="chat">
-            <h3>Class chat</h3>
-            <div class="chat-log" id="chatLog"></div>
-            <div class="chat-input">
-              <input type="text" id="chatInput" placeholder="Send a message…">
-              <button id="chatSend">Send</button>
-            </div>
-          </div>
-
         </div>
+  <canvas id="micWaveform"></canvas>
       </div>
     </section>
 
