@@ -1588,3 +1588,333 @@ h1,h2,h3{ font-family: var(--font-display); margin:0; }
     border-radius: 12px;
   }
 }
+
+/* ============================================================
+   CLASSROOM BOARD LAYOUT
+   All percentages are relative to .classroom-board (the visible
+   classroom area), NOT the browser window. Tweak the numbers in the
+   variables below — everything else follows from them.
+
+   Spec:           width   height   x      y
+   Main slide      55.5%   71%      25.5%  15%
+   Student camera  21%     28%      0%     15%
+   Teacher camera  21%     25%      0%     59%
+   Chat panel      14.5%   70%      85%    15%
+
+   The call is ONE Jitsi iframe (Jitsi draws every participant's video
+   itself), so the two camera slots are served by a single column that
+   spans both of them (y 15% -> 84% = 69% tall) with the call in tile
+   view. It can't be split into two independent boxes.
+   ============================================================ */
+.classroom-board {
+  --header-h: 14%;
+
+  --cam-x: 0%;
+  --cam-y: 15%;
+  --cam-w: 21%;
+  --cam-h: 69%;
+
+  --main-x: 25.5%;
+  --main-y: 15%;
+  --main-w: 55.5%;
+  --main-h: 71%;
+
+  --chat-x: 85%;
+  --chat-y: 15%;
+  --chat-w: 14.5%;
+  --chat-h: 70%;
+
+  position: relative;
+  /* 16:9, but never taller than the screen */
+  width: min(100%, calc((100vh - 140px) * 1.7778));
+  aspect-ratio: 16 / 9;
+  margin: 0 auto 16px;
+}
+.classroom-board > * { position: absolute; }
+
+/* Give the classroom the full content width instead of the usual
+   1180px cap, so the board matches the proportions above. */
+.main:has(#view-classroom.is-active) {
+  max-width: none;
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+/* ---- Header band (top ~15%): room controls left, board modes right ---- */
+.cb-header {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: var(--header-h);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.cb-header-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+.cb-header .room-code {
+  color: var(--text-soft);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+.cb-header .room-code #roomCode {
+  display: inline-block;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--ink);
+}
+.cb-header .room-code .room-status {
+  background: var(--violet-lt);
+  color: var(--violet);
+}
+.cb-header .room-code .room-status[data-state="connecting"],
+.cb-header .room-code .room-status[data-state="reconnecting"] {
+  background: #ffe3d1;
+  color: var(--orange-dk);
+}
+.cb-header .room-code .room-status[data-state="connected"] {
+  background: #d8f3ee;
+  color: #167a6c;
+}
+.cb-header .room-code .room-status[data-state="disconnected"],
+.cb-header .room-code .room-status[data-state="failed"] {
+  background: #fdeceb;
+  color: #b3311c;
+}
+.cb-header .room-entry {
+  margin-top: 0;
+  gap: 6px;
+}
+.cb-header .room-entry input {
+  min-width: 0;
+  width: 120px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+}
+.cb-header .room-entry button {
+  padding: 6px 10px;
+  font-size: 0.74rem;
+}
+/* Old placeholders that never did anything — kept in the markup, hidden. */
+.cb-header .stage-timer,
+.cb-header .start-btn { display: none; }
+
+/* ---- Board-mode switcher ---- */
+.board-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.bm-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bm-btn:not(:disabled):not(.is-active):hover {
+  border-color: var(--violet);
+  color: var(--violet);
+}
+.bm-btn.is-active {
+  background: var(--violet);
+  border-color: var(--violet);
+  color: #fff;
+}
+.bm-btn:disabled { cursor: not-allowed; opacity: 0.5; }
+.bm-btn.is-active:disabled { opacity: 1; }
+
+/* ---- The call: camera column by default, grows with the mode ---- */
+.classroom-board #jitsi-container {
+  left: var(--cam-x);
+  top: var(--cam-y);
+  width: var(--cam-w);
+  height: var(--cam-h);
+  min-height: 0;
+  border-radius: 14px;
+}
+/* Screen / YouTube share: the call takes over the main board area so
+   the shared content is big (participants sit in Jitsi's own filmstrip). */
+.classroom-board[data-mode="screen"] #jitsi-container,
+.classroom-board[data-mode="youtube"] #jitsi-container {
+  left: var(--main-x);
+  top: var(--main-y);
+  width: var(--main-w);
+  height: var(--main-h);
+}
+/* No board: cameras only, spanning camera column + main area. */
+.classroom-board[data-mode="none"] #jitsi-container {
+  left: var(--cam-x);
+  top: var(--main-y);
+  width: calc(var(--main-x) + var(--main-w));
+  height: var(--main-h);
+}
+
+/* ---- Main board area ---- */
+.cb-main {
+  left: var(--main-x);
+  top: var(--main-y);
+  width: var(--main-w);
+  height: var(--main-h);
+}
+.classroom-board[data-mode="screen"] .cb-main,
+.classroom-board[data-mode="youtube"] .cb-main,
+.classroom-board[data-mode="none"] .cb-main { display: none; }
+.classroom-board[data-mode="book"] .whiteboard-panel { display: none; }
+.classroom-board[data-mode="whiteboard"] .slide-frame { display: none; }
+
+.cb-main .slide-frame {
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 16px;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 8px;
+  overflow: hidden;
+}
+.cb-main .slide-art { flex: 0 0 auto; }
+.cb-main .slide-art h2 { font-size: 1.15rem; margin-bottom: 4px; }
+.cb-main .slide-art p { font-size: 0.8rem; }
+.cb-main .slide-media {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  margin-top: 0;
+}
+.cb-main .slide-controls { margin-top: 4px; }
+
+.cb-main .whiteboard-panel {
+  height: 100%;
+  margin: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cb-main .wb-canvas-wrap { flex: 1; min-height: 0; }
+
+/* Lesson material shown large in the Book / Presentation pane */
+.stage-material {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+}
+video.stage-material { width: 100%; height: 100%; background: #000; }
+iframe.stage-material {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+
+/* ---- Chat (right column) ---- */
+.cb-chat {
+  left: var(--chat-x);
+  top: var(--chat-y);
+  width: var(--chat-w);
+  height: var(--chat-h);
+  min-width: 0;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+}
+.cb-chat h3 { font-size: 0.8rem; margin-bottom: 6px; }
+.cb-chat .chat-log {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  margin-bottom: 8px;
+}
+.cb-chat .chat-log p { font-size: 0.74rem; }
+.cb-chat .chat-input { gap: 4px; }
+.cb-chat .chat-input input {
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 0.74rem;
+}
+.cb-chat .chat-input button {
+  flex-shrink: 0;
+  padding: 6px 9px;
+  font-size: 0.8rem;
+}
+
+/* ---- Hint line in the empty bottom band ---- */
+.cb-mode-hint {
+  left: var(--main-x);
+  top: 87%;
+  width: var(--main-w);
+  margin: 0;
+  text-align: center;
+  font-size: 0.76rem;
+  color: var(--text-soft);
+}
+.cb-mode-hint:empty { display: none; }
+
+/* ---- Below ~1200px the 16:9 percentage layout gets too small to be
+   usable (and the sidebar eats width), so stack it instead. ---- */
+@media (max-width: 1199px) {
+  .classroom-board {
+    width: 100%;
+    aspect-ratio: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .classroom-board > * { position: static; width: 100%; height: auto; }
+
+  .classroom-board .cb-header { order: 0; }
+  .classroom-board .cb-main { order: 1; height: 62vh; min-height: 340px; }
+  .classroom-board #jitsi-container {
+    position: static;
+    order: 2;
+    width: 100%;
+    height: 48vh;
+    min-height: 300px;
+  }
+  .classroom-board .cb-chat { order: 3; height: 320px; }
+  .classroom-board .cb-mode-hint { order: 4; }
+
+  .classroom-board[data-mode="screen"] #jitsi-container,
+  .classroom-board[data-mode="youtube"] #jitsi-container,
+  .classroom-board[data-mode="none"] #jitsi-container {
+    order: 1;
+    width: 100%;
+    height: 70vh;
+    min-height: 420px;
+  }
+
+  .board-mode-switch { justify-content: flex-start; }
+}
+
+/* ---- Fix: between 769px and 980px the sidebar becomes a horizontal
+   bar, but its nav couldn't wrap — with six items (Billing and
+   Profile were added later) it stretched the whole page sideways.
+   Let it wrap, the same way the <=768px rules already do. ---- */
+@media (max-width: 980px) {
+  .rail {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .rail-nav {
+    flex-wrap: wrap;
+    width: 100%;
+    margin-left: 0;
+    gap: 4px;
+  }
+}
