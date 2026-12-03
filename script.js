@@ -611,6 +611,57 @@ function renderMaterialsList() {
   });
 }
 
+// Large version of a lesson material for the Book / Presentation pane
+// (renderMaterialPreview above is the small thumbnail used in lists).
+// Images and video show directly. PDFs and PowerPoint files go through
+// a hosted viewer, since a browser can't draw a .pptx on its own —
+// best effort: those viewers need the file to be publicly reachable.
+function renderStageMaterial(material) {
+  const url = material.fileUrl;
+  const name = (material.title || "").toLowerCase();
+
+  if (material.fileType === "image") {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = material.title || "Lesson material";
+    img.className = "stage-material";
+    return img;
+  }
+
+  if (material.fileType === "video") {
+    const video = document.createElement("video");
+    video.src = url;
+    video.controls = true;
+    video.playsInline = true;
+    video.className = "stage-material";
+    return video;
+  }
+
+  let viewerUrl = null;
+
+  if (material.fileType === "pdf") {
+    viewerUrl = `https://docs.google.com/gview?embedded=1&url=${encodeURIComponent(url)}`;
+  } else if (/\.(pptx?|ppsx?)$/.test(name)) {
+    viewerUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(url)}`;
+  }
+
+  if (viewerUrl) {
+    const frame = document.createElement("iframe");
+    frame.src = viewerUrl;
+    frame.className = "stage-material";
+    frame.allowFullscreen = true;
+    frame.setAttribute("loading", "lazy");
+    return frame;
+  }
+
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "Open file";
+  return link;
+}
+
 function renderMaterialInStage() {
   const slideMedia = $("slideMedia");
   const slideArt = $("slideArt");
@@ -621,6 +672,7 @@ function renderMaterialInStage() {
 
   if (!latest) {
     slideMedia.replaceChildren();
+    slideMedia.dataset.materialUrl = "";
     slideMedia.style.display = "none";
     if (slideArt) slideArt.style.display = "";
     return;
@@ -630,7 +682,13 @@ function renderMaterialInStage() {
   setText("slideTitle", latest.title);
   setText("slideBody", `Uploaded by ${latest.teacherName}`);
 
-  slideMedia.replaceChildren(renderMaterialPreview(latest));
+  // Rebuilding an embedded viewer reloads it, so only do it when the
+  // material actually changed.
+  if (slideMedia.dataset.materialUrl !== latest.fileUrl) {
+    slideMedia.replaceChildren(renderStageMaterial(latest));
+    slideMedia.dataset.materialUrl = latest.fileUrl;
+  }
+
   slideMedia.style.display = "flex";
 }
 
@@ -2824,6 +2882,33 @@ const JWT_WORKER_URL = "YOUR_CLOUDFLARE_WORKER_URL";
 
 let jitsiApi = null;
 
+// Keeps Jitsi's layout matched to the board mode: tiled (everyone
+// visible) when the call is the "cameras" view, speaker/stage view when
+// it's showing shared content. Jitsi only exposes a toggle, so this
+// tracks its tileViewChanged event. Best effort: it only acts on join
+// and on a board-mode change (never fights a manual toggle), and gives
+// up after a few tries.
+let jitsiTileViewEnabled = null;
+let jitsiTileAttempts = 0;
+let jitsiExpectingToggle = false;
+
+function syncJitsiTileView() {
+  if (!jitsiApi) return;
+
+  const want = boardModeWantsTileView(boardMode);
+  if (jitsiTileViewEnabled === want || jitsiTileAttempts >= 3) return;
+
+  jitsiTileAttempts += 1;
+  jitsiExpectingToggle = true;
+
+  try {
+    jitsiApi.executeCommand("toggleTileView");
+  } catch (error) {
+    jitsiExpectingToggle = false;
+    console.warn("Jitsi tile view toggle failed:", error);
+  }
+}
+
 async function fetchJaasToken() {
   if (!currentUser) throw new Error("Not signed in.");
 
@@ -2868,22 +2953,36 @@ async function startJitsi(roomId) {
   stopJitsi();
   updateRoomStatus("connecting");
 
+  // Until the Cloudflare Worker is deployed and its URL is pasted into
+  // JWT_WORKER_URL above, fall back to the free public meet.jit.si (no
+  // token — so teachers see its Google/Facebook/GitHub sign-in) instead
+  // of leaving the video call completely broken mid-migration.
+  const jaasReady = JWT_WORKER_URL !== "YOUR_CLOUDFLARE_WORKER_URL";
   let jwt;
-  try {
-    jwt = await fetchJaasToken();
-  } catch (error) {
-    console.error("Failed to get a JaaS token:", error);
-    alert("Couldn't start the video call: " + error.message);
-    updateRoomStatus("idle");
-    return;
+
+  if (jaasReady) {
+    try {
+      jwt = await fetchJaasToken();
+    } catch (error) {
+      console.error("Failed to get a JaaS token:", error);
+      alert("Couldn't start the video call: " + error.message);
+      updateRoomStatus("idle");
+      return;
+    }
+  } else {
+    console.warn(
+      "JWT_WORKER_URL isn't set — using the public meet.jit.si as a fallback."
+    );
   }
 
   const displayName =
     sessionStorage.getItem("prolingo_name") || "ProLingo User";
 
-  jitsiApi = new JitsiMeetExternalAPI(JITSI_DOMAIN, {
-    roomName: `${JAAS_APP_ID}/ProLingo-${roomId}`,
-    jwt,
+  jitsiApi = new JitsiMeetExternalAPI(jaasReady ? JITSI_DOMAIN : "meet.jit.si", {
+    roomName: jaasReady
+      ? `${JAAS_APP_ID}/ProLingo-${roomId}`
+      : `ProLingo-${roomId}`,
+    ...(jwt ? { jwt } : {}),
     width: "100%",
     height: "100%",
     parentNode: container,
@@ -2891,8 +2990,21 @@ async function startJitsi(roomId) {
     configOverwrite: { prejoinPageEnabled: true }
   });
 
+  jitsiTileViewEnabled = null;
+  jitsiTileAttempts = 0;
+  jitsiExpectingToggle = false;
+
+  jitsiApi.addEventListener("tileViewChanged", ({ enabled }) => {
+    const wasMine = jitsiExpectingToggle;
+    jitsiExpectingToggle = false;
+    jitsiTileViewEnabled = enabled;
+    if (wasMine) syncJitsiTileView(); // correct an overshoot of our own toggle
+  });
+
   jitsiApi.addEventListener("videoConferenceJoined", () => {
     updateRoomStatus("connected");
+    jitsiTileAttempts = 0;
+    setTimeout(syncJitsiTileView, 1500);
   });
 
   jitsiApi.addEventListener("videoConferenceLeft", () => {
@@ -2913,6 +3025,9 @@ function stopJitsi() {
     }
     jitsiApi = null;
   }
+
+  jitsiTileViewEnabled = null;
+  jitsiExpectingToggle = false;
 
   const container = $("jitsi-container");
   if (container) container.innerHTML = "";
@@ -2981,6 +3096,9 @@ async function startClassSession({ roomId, isHost, scheduledClassId }) {
 
   attachRoomListener(roomRef, null);
   startBoardListener(roomId);
+  // The scheduling panels sit above the board, so bring it into view.
+  $("classroomBoard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   await startJitsi(roomId);
 }
 
@@ -3235,6 +3353,7 @@ function attachRoomListener(roomRef, pc) {
 
     renderRoomRoster(data);
     applyBoardLockState(Boolean(data.boardLocked));
+    applyBoardMode(data.boardMode || "book");
 
     // Legacy WebRTC-only step — skipped entirely on the Jitsi path.
     if (
@@ -3521,6 +3640,127 @@ let boardDrawing = false;
 let boardCurrentStroke = null;
 let boardBackgroundImage = null;
 let boardBackgroundUrl = null;
+
+// ---- Board mode: what the main classroom area is showing ----
+//
+//   book        lesson material (image / video / PDF / PowerPoint)
+//   screen      the call grows into the main area; the teacher shares
+//               their screen from the call's own controls
+//   youtube     the call grows into the main area, playing a YouTube
+//               video through Jitsi's built-in "share a video" (which
+//               keeps playback in sync for everyone)
+//   whiteboard  the collaborative whiteboard
+//   none        board hidden — cameras only
+//
+// The current mode lives on rooms/{roomId}.boardMode so everyone in the
+// call sees the same thing. Only the host (the teacher) can change it;
+// students' buttons are disabled and just show what's active. No
+// Firestore rule change needed — the host already has full update
+// rights on their own room doc.
+const classroomBoard = $("classroomBoard");
+const boardModeHint = $("boardModeHint");
+const boardModeSwitch = $("boardModeSwitch");
+const boardModeButtons = document.querySelectorAll(".bm-btn");
+
+const BOARD_MODES = ["book", "screen", "youtube", "whiteboard", "none"];
+
+const BOARD_MODE_HINTS = {
+  book: "",
+  screen: "Teacher: use the share-screen button in the call controls to share your screen.",
+  youtube: "Shared YouTube video — playback is synced for everyone in the call.",
+  whiteboard: "",
+  none: "Cameras only."
+};
+
+let boardMode = "book";
+
+function boardModeWantsTileView(mode) {
+  return mode === "book" || mode === "whiteboard" || mode === "none";
+}
+
+function applyBoardMode(mode) {
+  const previous = boardMode;
+  boardMode = BOARD_MODES.includes(mode) ? mode : "book";
+
+  if (classroomBoard) classroomBoard.dataset.mode = boardMode;
+  if (boardModeHint) boardModeHint.textContent = BOARD_MODE_HINTS[boardMode] || "";
+
+  const canSwitch = Boolean(activeRoomId) && isRoomHost;
+
+  boardModeButtons.forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.mode === boardMode);
+    btn.disabled = !canSwitch;
+  });
+
+  if (boardModeSwitch) {
+    boardModeSwitch.title =
+      activeRoomId && !isRoomHost ? "Only the teacher can change the board" : "";
+  }
+
+  if (activeRoomId && boardMode !== previous) {
+    jitsiTileAttempts = 0;
+    syncJitsiTileView();
+  }
+}
+
+function safeJitsiCommand(...args) {
+  if (!jitsiApi) return false;
+
+  try {
+    jitsiApi.executeCommand(...args);
+    return true;
+  } catch (error) {
+    console.warn("Jitsi command failed:", args[0], error);
+    return false;
+  }
+}
+
+const YOUTUBE_URL_PATTERN = /^(https?:\/\/)?(www\.|m\.)?(youtube\.com|youtu\.be)\//i;
+
+async function requestBoardMode(mode) {
+  if (!activeRoomId || !isRoomHost) return;
+  if (mode === boardMode && mode !== "youtube") return;
+
+  let youtubeUrl = null;
+
+  if (mode === "youtube") {
+    if (!jitsiApi) {
+      alert("Wait for the call to finish loading, then share a video.");
+      return;
+    }
+
+    const entered = prompt("Paste the YouTube link to share with everyone:");
+    if (entered === null) return;
+
+    youtubeUrl = entered.trim();
+
+    if (!YOUTUBE_URL_PATTERN.test(youtubeUrl)) {
+      alert("Please paste a valid YouTube link.");
+      return;
+    }
+
+    if (!/^https?:\/\//i.test(youtubeUrl)) youtubeUrl = "https://" + youtubeUrl;
+  }
+
+  const previousMode = boardMode;
+
+  try {
+    await updateDoc(doc(db, "rooms", activeRoomId), { boardMode: mode });
+  } catch (error) {
+    console.error("Failed to change board mode:", error);
+    alert("Couldn't change the board: " + error.message);
+    return;
+  }
+
+  applyBoardMode(mode);
+
+  if (previousMode === "youtube") safeJitsiCommand("stopShareVideo");
+  if (mode === "youtube") safeJitsiCommand("startShareVideo", youtubeUrl);
+}
+
+boardModeButtons.forEach((btn) => {
+  btn.addEventListener("click", () => requestBoardMode(btn.dataset.mode));
+});
 
 function boardCanEdit() {
   if (!activeRoomId || !currentUser) return false;
@@ -3882,6 +4122,7 @@ function stopBoardListener() {
   boardRedoStack = [];
   boardSelectedId = null;
   setBoardTool("select");
+  applyBoardMode("book");
   if (boardCanvas) {
     const ctx = boardCanvas.getContext("2d");
     ctx.clearRect(0, 0, boardCanvas.width, boardCanvas.height);
